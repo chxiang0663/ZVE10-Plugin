@@ -137,6 +137,35 @@ static uint8_t lut_slot_category(const zvp_lut_ctx_t *lut, uint32_t slot)
     return ZVP_LUT_CAT_OTHER;
 }
 
+/* 统计某个品牌分类下实际存在的滤镜数量 (槽位 0 为关闭滤镜, 不计入) */
+static uint32_t lut_cat_count(const zvp_lut_ctx_t *lut, uint8_t cat)
+{
+    if (!lut || cat == ZVP_LUT_CAT_FAV) {
+        return 0u;
+    }
+    uint32_t nslots = (lut->num_slots > 0u && lut->num_slots <= ZVP_LUT_NUM_SLOTS)
+                          ? lut->num_slots
+                          : 1u;
+    uint32_t n = 0u;
+    for (uint32_t s = 1u; s < nslots; s++) {
+        if (lut_slot_category(lut, s) == cat) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* 返回第一个非空品牌分类 (全部为空时退回 SONY) */
+static uint8_t lut_first_nonempty_cat(const zvp_lut_ctx_t *lut)
+{
+    for (uint8_t c = (uint8_t)ZVP_LUT_CAT_SONY; c <= (uint8_t)ZVP_LUT_CAT_OTHER; c++) {
+        if (lut_cat_count(lut, c) > 0u) {
+            return c;
+        }
+    }
+    return (uint8_t)ZVP_LUT_CAT_SONY;
+}
+
 static void rebuild_visible_rows(const zvp_lut_ctx_t *lut)
 {
     if (!lut) return;
@@ -144,7 +173,14 @@ static void rebuild_visible_rows(const zvp_lut_ctx_t *lut)
                           ? lut->num_slots
                           : 1u;
     if (s_drw.cat >= ZVP_LUT_CAT_COUNT) {
-        s_drw.cat = ZVP_LUT_CAT_SONY;
+        s_drw.cat = lut_first_nonempty_cat(lut);
+    } else if (s_drw.cat != ZVP_LUT_CAT_FAV && lut_cat_count(lut, s_drw.cat) == 0u) {
+        s_drw.cat = lut_first_nonempty_cat(lut);
+        s_drw.last_brand_cat = s_drw.cat;
+    }
+    if (s_drw.last_brand_cat < 1u || s_drw.last_brand_cat >= ZVP_LUT_CAT_COUNT ||
+        lut_cat_count(lut, s_drw.last_brand_cat) == 0u) {
+        s_drw.last_brand_cat = lut_first_nonempty_cat(lut);
     }
     uint8_t cnt = 0u;
     if (s_drw.cat == ZVP_LUT_CAT_FAV) {
@@ -170,6 +206,25 @@ static void rebuild_visible_rows(const zvp_lut_ctx_t *lut)
         }
     }
     s_drw.visible_count = cnt;
+}
+
+/* 在顶栏按钮数组中沿 step 方向寻找下一个可见按钮; wrap=true 时循环 */
+static int exp_step_visible(const lv_obj_t *const *btns, int cnt, int from, int step, bool wrap)
+{
+    for (int k = 1; k <= cnt; k++) {
+        int idx = from + step * k;
+        if (idx < 0 || idx >= cnt) {
+            if (!wrap) {
+                return from;
+            }
+            idx = ((idx % cnt) + cnt) % cnt;
+        }
+        lv_obj_t *b = (lv_obj_t *)btns[idx];
+        if (b && !lv_obj_has_flag(b, LV_OBJ_FLAG_HIDDEN)) {
+            return idx;
+        }
+    }
+    return from;
 }
 
 static int find_row_for_slot(uint32_t slot)
@@ -1208,8 +1263,8 @@ void zvp_ui_overlay_lut_drawer_on_open(zvp_ui_t *ui, zvp_runtime_t *rt)
             return;
         }
     } else if (s_drw.cat == ZVP_LUT_CAT_FAV && zvp_lut_favorite_count(&rt->lut) == 0u) {
-        s_drw.cat = ZVP_LUT_CAT_SONY;
-        s_drw.last_brand_cat = ZVP_LUT_CAT_SONY;
+        s_drw.cat = lut_first_nonempty_cat(&rt->lut);
+        s_drw.last_brand_cat = s_drw.cat;
     }
     rebuild_visible_rows(&rt->lut);
     zvp_ui_overlay_lut_drawer_refresh(ui, rt);
@@ -1249,7 +1304,8 @@ void zvp_ui_overlay_lut_drawer_refresh(zvp_ui_t *ui, zvp_runtime_t *rt)
 
     set_obj_hidden(s_drw.btn_top_cat, s_drw.top_expanded);
     for (int i = 0; i < ZVP_DRW_BRAND_COUNT; i++) {
-        set_obj_hidden(s_drw.btn_top_brands[i], !s_drw.top_expanded);
+        bool cat_empty = (lut_cat_count(&rt->lut, (uint8_t)(i + 1)) == 0u);
+        set_obj_hidden(s_drw.btn_top_brands[i], !s_drw.top_expanded || cat_empty);
         bool b_sel = !s_drw.sd_mode && (s_drw.cat == (uint8_t)(i + 1));
         set_item_selected(s_drw.btn_top_brands[i], s_drw.ind_top_brands[i],
                           lv_obj_get_child(s_drw.btn_top_brands[i], 0),
@@ -1536,22 +1592,30 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
                     zvp_ui_set_focus_obj(ui, exp_btns[0]);
                     zvp_ui_sync_overlay(ui);
                 } else {
-                    int prev = e - 1;
-                    s_drw.sd_mode = false;
-                    s_drw.cat = (uint8_t)prev;
-                    s_drw.last_brand_cat = (uint8_t)prev;
+                    int prev = exp_step_visible(exp_btns, k_exp_cnt, e, -1, false);
+                    if (prev == 0) {
+                        s_drw.sd_mode = false;
+                        s_drw.cat = ZVP_LUT_CAT_FAV;
+                    } else if (prev <= ZVP_DRW_BRAND_COUNT) {
+                        s_drw.sd_mode = false;
+                        s_drw.cat = (uint8_t)prev;
+                        s_drw.last_brand_cat = (uint8_t)prev;
+                    } else {
+                        enter_sd_mode(rt, "key_exp_sd_prev");
+                        return true;
+                    }
                     zvp_ui_set_focus_obj(ui, exp_btns[prev]);
                     zvp_ui_sync_overlay(ui);
                 }
             } else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
-                int next = (act_mask & ZVP_ACT_DIAL_NEXT) ? ((e + 1) % k_exp_cnt) : ((e + 1 < k_exp_cnt) ? (e + 1) : e);
+                int next = exp_step_visible(exp_btns, k_exp_cnt, e, 1, (act_mask & ZVP_ACT_DIAL_NEXT) != 0u);
                 if (next == 0) { s_drw.sd_mode = false; s_drw.cat = ZVP_LUT_CAT_FAV; }
                 else if (next <= ZVP_DRW_BRAND_COUNT) { s_drw.sd_mode = false; s_drw.cat = (uint8_t)next; s_drw.last_brand_cat = (uint8_t)next; }
                 else { enter_sd_mode(rt, "key_exp_sd"); return true; }
                 zvp_ui_set_focus_obj(ui, exp_btns[next]);
                 zvp_ui_sync_overlay(ui);
             } else if (act_mask & ZVP_ACT_DIAL_PREV) {
-                int prev = (e + k_exp_cnt - 1) % k_exp_cnt;
+                int prev = exp_step_visible(exp_btns, k_exp_cnt, e, -1, true);
                 if (prev == 0) { s_drw.sd_mode = false; s_drw.cat = ZVP_LUT_CAT_FAV; }
                 else if (prev <= ZVP_DRW_BRAND_COUNT) { s_drw.sd_mode = false; s_drw.cat = (uint8_t)prev; s_drw.last_brand_cat = (uint8_t)prev; }
                 else { enter_sd_mode(rt, "key_exp_sd_dial"); return true; }
