@@ -504,6 +504,7 @@ typedef struct zvp_runtime {
 #if ZVP_FEAT_LUT
     zvp_lut_ctx_t lut;
     uint32_t lut_last_nonzero_sel;
+    uint32_t handled_fav_toggle_seq;
     uint64_t lut_cfg_dirty_ms;
     bool     lut_resume_pending;
     uint8_t  lut_resume_retry_left;
@@ -584,6 +585,7 @@ typedef struct zvp_runtime {
 #if ZVP_FEAT_LUT
 void zvp_ui_overlay_lut_drawer_on_open(zvp_ui_t *ui, zvp_runtime_t *rt);
 void zvp_ui_overlay_lut_drawer_tick(zvp_runtime_t *rt, uint64_t now_ms);
+void zvp_ui_overlay_lut_drawer_toggle_favorite(zvp_ui_t *ui, zvp_runtime_t *rt);
 #endif
 #if ZVP_FEAT_SAFETY_SHUTTER
 void zvp_ui_show_safety_toast(zvp_ui_t *ui, const zvp_runtime_t *rt);

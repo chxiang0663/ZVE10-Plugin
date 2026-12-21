@@ -555,6 +555,14 @@ static void toggle_cur_favorite(zvp_runtime_t *rt, uint32_t slot, const char *sr
     zvp_ui_overlay_lut_drawer_refresh(&rt->ui, rt);
 }
 
+/* 按键路径入口（删除键长按）：收藏/取消收藏当前生效滤镜 */
+void zvp_ui_overlay_lut_drawer_toggle_favorite(zvp_ui_t *ui, zvp_runtime_t *rt)
+{
+    (void)ui;
+    if (!rt || rt->lut.active_sel == 0u) return;
+    toggle_cur_favorite(rt, rt->lut.active_sel, "key_del_long");
+}
+
 static void step_fine_param(zvp_runtime_t *rt, int delta, const char *src)
 {
     if (!rt || rt->lut.active_sel == 0u || rt->lut.active_sel >= rt->lut.num_slots) return;

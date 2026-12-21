@@ -1129,10 +1129,20 @@ static int mod_input_init(zvp_runtime_t *rt, uint32_t c1_code)
 static bool mod_input_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
 {
     (void)now_ms;
-    return zvp_input_has_active_overlay(&rt->input) ||
-           rt->input.c1_is_down || rt->input.fn_is_down || rt->input.del_is_down ||
-           zvp_input_center_pending(&rt->input) ||
-           rt->input.mode_dial_w.down || rt->input.mode_dial_t.down;
+    if (zvp_input_has_active_overlay(&rt->input) ||
+        rt->input.c1_is_down || rt->input.fn_is_down || rt->input.del_is_down ||
+        zvp_input_center_pending(&rt->input) ||
+        rt->input.mode_dial_w.down || rt->input.mode_dial_t.down) {
+        return true;
+    }
+#if ZVP_FEAT_LUT
+    /* 删除键按住期间需要快 tick 才能及时判出长按；收藏计数待消费时也要保持快节奏 */
+    if (rt->input.del_lut_is_down ||
+        __atomic_load_n(&rt->input.fav_toggle_seq, __ATOMIC_ACQUIRE) != rt->handled_fav_toggle_seq) {
+        return true;
+    }
+#endif
+    return false;
 }
 
 static int mod_input_reset_factory(zvp_runtime_t *rt)

@@ -456,6 +456,14 @@ typedef struct zvp_input_state {
     /* 变焦拨杆触发手动 AWB 锁定的原子计数（避免占用已满的 32 位 act_mask） */
     volatile uint32_t awb_lock_toggle_seq;
 
+    /* 删除键（插件 LUT 接管）：短按开关滤镜抽屉，长按收藏/取消收藏当前生效滤镜。
+     * 与安全快门的 del_* 状态完全独立，两个特性不会互相抢键。 */
+    bool del_lut_is_down;
+    bool del_lut_long_fired;
+    uint64_t del_lut_press_ms;
+    /* 删除键长按收藏的原子计数（32 位 act_mask 已满，零占位，由 UI 线程消费） */
+    volatile uint32_t fav_toggle_seq;
+
     /* 零浮窗姿势引导 V2：W/T 无冲突临时顺序切姿 + 调参 15% 淡出触发（零占 act_mask / Backup 槽） */
     bool pose_active;
     bool pose_rocker_switch_enabled;

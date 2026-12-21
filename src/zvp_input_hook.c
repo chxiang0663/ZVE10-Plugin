@@ -1252,6 +1252,49 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
     }
 #endif
 
+#if ZVP_FEAT_LUT
+    /* 删除键：短按开关滤镜抽屉，长按（>=500ms）收藏/取消收藏当前生效滤镜。
+     * 接管条件为拍摄态：插件主菜单开启时维持原样吞掉；回放态与原厂菜单态一律放行，
+     * 保证原厂「删除照片」不被劫持。一旦吞掉按下，必定吞掉配对的松手，
+     * 避免原厂收到没有按下的释放事件。 */
+    if (keycode == ZVP_KEY_DELETE) {
+        if (is_press) {
+            if (st->del_lut_is_down || st->menu_visible) {
+                return ZVP_ACT_CONSUME_SYS;
+            }
+            if (st->playback_active || st->native_ui_open) {
+                return ZVP_ACT_NONE;
+            }
+            st->del_lut_is_down = true;
+            st->del_lut_long_fired = false;
+            st->del_lut_press_ms = now_ms;
+            return ZVP_ACT_CONSUME_SYS;
+        }
+        if (!st->del_lut_is_down) {
+            /* 没有我们吞掉的按下：按当前 UI 状态保持与按下相同的放行策略 */
+            return st->menu_visible ? ZVP_ACT_CONSUME_SYS : ZVP_ACT_NONE;
+        }
+        st->del_lut_is_down = false;
+        bool long_fired = st->del_lut_long_fired;
+        st->del_lut_long_fired = false;
+        if (long_fired) {
+            /* 长按：收藏动作已由 zvp_input_tick 置位原子计数，这里只吞掉松手 */
+            return ZVP_ACT_CONSUME_SYS;
+        }
+        /* 短按：开关滤镜抽屉 */
+        uint32_t act = ZVP_ACT_CONSUME_SYS;
+        if (st->lut_drawer_open) {
+            st->lut_drawer_open = false;
+            st->lut_ruler_active = false;
+            act |= ZVP_ACT_TOGGLE_LUT_DRAWER;
+        } else if (!st->native_ui_open) {
+            st->lut_drawer_open = true;
+            act |= ZVP_ACT_TOGGLE_LUT_DRAWER;
+        }
+        return act;
+    }
+#endif
+
 #if ZVP_FEAT_POSE_GUIDE
     /* 姿势线稿激活态且开启「拨杆切姿」时，W/T 临时优先切上一条/下一条，不改任何原自定义配置 */
     if (zvp_input_is_zoom_keycode(keycode)) {
@@ -1422,6 +1465,17 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
         (now_ms - st->del_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
         st->del_long_fired = true;
         act |= ZVP_ACT_CYCLE_SAFETY_SHUTTER | ZVP_ACT_CONSUME_SYS;
+    }
+#endif
+#if ZVP_FEAT_LUT
+    /* 删除键长按：收藏/取消收藏当前生效滤镜。
+     * 32 位 act_mask 已满，用原子计数把动作交给 UI 线程执行（与安全快门状态互不干扰）。 */
+    if (st->del_lut_is_down && !st->del_lut_long_fired &&
+        now_ms >= st->del_lut_press_ms &&
+        (now_ms - st->del_lut_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
+        st->del_lut_long_fired = true;
+        __atomic_add_fetch(&st->fav_toggle_seq, 1u, __ATOMIC_RELEASE);
+        act |= ZVP_ACT_CONSUME_SYS;
     }
 #endif
     return act;

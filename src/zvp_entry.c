@@ -2579,6 +2579,14 @@ static void runtime_on_animate_at(uint64_t now)
         had_key_nav = true;
         zvp_runtime_handle_action_mask(tick_act);
     }
+#if ZVP_FEAT_LUT
+    /* 删除键长按：收藏/取消收藏当前生效滤镜（输入层只置原子计数，UI 线程在此执行） */
+    uint32_t fav_seq = __atomic_load_n(&g_rt.input.fav_toggle_seq, __ATOMIC_ACQUIRE);
+    if (fav_seq != g_rt.handled_fav_toggle_seq) {
+        g_rt.handled_fav_toggle_seq = fav_seq;
+        zvp_ui_overlay_lut_drawer_toggle_favorite(&g_rt.ui, &g_rt);
+    }
+#endif
 
 #if ZVP_FEAT_ZOOM_LEVER
     /* Submit the dial before background work and logging can delay this frame. */
@@ -3393,6 +3401,17 @@ static bool is_native_ui_open_fast(void)
     return probe_native_ui_open_mask_fast() != 0u;
 }
 
+/* 删除键是否需要刷新回放/原厂 UI 状态：插件 LUT 接管删除键时必须知道这两个状态，
+ * 否则会误吞原厂「删除照片」；未编译 LUT 时沿用安全快门开关的旧条件。 */
+static bool del_key_state_probe_needed(void)
+{
+#if ZVP_FEAT_LUT
+    return true;
+#else
+    return g_rt.input.safety_hotkey != 0u;
+#endif
+}
+
 /* 输入线程快路径：<10us，严禁磁盘 I/O、usleep、LVGL 或 libObj 调用 */
 static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool native_slide, bool servant)
 {
@@ -3508,11 +3527,14 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
 #endif
                 }
             }
-        } else if ((keycode == ZVP_KEY_DELETE && g_rt.input.safety_hotkey != 0u) ||
+        } else if ((keycode == ZVP_KEY_DELETE && del_key_state_probe_needed()) ||
                    (keycode == ZVP_KEY_FN &&
                     (g_rt.input.safety_hotkey == 3u ||
                      g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT))) {
             g_rt.input.playback_active = is_playback_open_fast();
+            if (keycode == ZVP_KEY_DELETE) {
+                g_rt.input.native_ui_open = is_native_ui_open_fast();
+            }
             if (keycode == ZVP_KEY_FN && g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT) {
                 g_rt.input.native_ui_open = is_native_ui_open_fast();
 #if ZVP_FEAT_PALETTE
@@ -3540,7 +3562,7 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
     }
     bool is_c1_key = (keycode == g_rt.input.c1_keycode || keycode == ZVP_KEY_C1_DEFOCUS_AUX);
     bool is_fn_key = (keycode == ZVP_KEY_FN);
-    bool is_del_key = (keycode == ZVP_KEY_DELETE && g_rt.input.safety_hotkey != 0u);
+    bool is_del_key = (keycode == ZVP_KEY_DELETE && del_key_state_probe_needed());
     bool is_zoom_key = zvp_input_is_zoom_keycode(keycode);
     if (is_zoom_key) {
         /* Keep state changes and distinct raw packets for diagnosis. */
